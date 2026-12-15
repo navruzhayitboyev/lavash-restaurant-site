@@ -413,15 +413,67 @@ async def need_contact(msg: Message, state: FSMContext):
     await msg.answer(tr(await get_lang(state), "phone_hint"))
 
 
+# ---------------- Emoji yordamchilari ----------------
+
+CATEGORY_EMOJIS = {
+    "lavash": "🌯", "лаваш": "🌯",
+    "burger": "🍔", "бургер": "🍔",
+    "shaurma": "🥙", "шаурма": "🥙",
+    "hot dog": "🌭", "hotdog": "🌭", "xot dog": "🌭", "хот-дог": "🌭", "хот дог": "🌭",
+    "donar": "🍖", "doner": "🍖", "донар": "🍖", "донер": "🍖",
+    "pizza": "🍕", "pitsa": "🍕", "пицца": "🍕",
+    "shirin": "🍰", "desert": "🍰", "десерт": "🍰", "sweet": "🍰",
+    "ichimlik": "🥤", "напит": "🥤", "drink": "🥤",
+}
+
+PRODUCT_EMOJIS = {
+    "pishloq": "🧀", "сыр": "🧀", "cheese": "🧀",
+    "tovuq": "🍗", "куриц": "🍗", "chicken": "🍗",
+    "mol go'shti": "🥩", "мяс": "🥩", "beef": "🥩",
+    "achchiq": "🌶️", "остр": "🌶️", "spicy": "🌶️",
+    "pepperoni": "🍕", "margarita": "🍕", "маргарита": "🍕",
+    "cola": "🥤", "coca": "🥤", "fanta": "🥤", "pepsi": "🥤",
+    "sharbat": "🧃", "сок": "🧃", "juice": "🧃",
+    "kartoshka": "🍟", "картош": "🍟", "fries": "🍟",
+    "muzqaymoq": "🍦", "морожен": "🍦", "ice cream": "🍦",
+    "tort": "🍰", "cake": "🍰", "шоколад": "🍫", "chocolate": "🍫",
+    "salat": "🥗", "салат": "🥗", "salad": "🥗",
+    "qahva": "☕", "кофе": "☕", "coffee": "☕",
+    "choy": "🍵", "чай": "🍵", "tea": "🍵",
+    "suv": "💧", "вода": "💧", "water": "💧",
+}
+
+
+def category_emoji(name: str) -> str:
+    """Kategoriya nomidan mos emoji tanlaydi (uz/ru/en)."""
+    normalized = str(name).casefold().strip()
+    for keyword, emoji in CATEGORY_EMOJIS.items():
+        if keyword in normalized:
+            return emoji
+    return "🍽️"
+
+
+def product_emoji(name: str, fallback: str = "🍽️") -> str:
+    """Mahsulot nomidan emoji tanlaydi; topilmasa kategoriya emojisini ishlatadi."""
+    normalized = str(name).casefold().strip()
+    for keyword, emoji in PRODUCT_EMOJIS.items():
+        if keyword in normalized:
+            return emoji
+    return fallback
+
+
 # ---------------- Menyu ----------------
 
 async def categories_kb(lang: str):
     r = await api("GET", "/api/categories", lang)
+    r.raise_for_status()
 
     kb = InlineKeyboardBuilder()
 
     for c in r.json():
-        kb.button(text=c["name"], callback_data=f"cat:{c['id']}")
+        name = str(c["name"])
+        emoji = category_emoji(name)
+        kb.button(text=f"{emoji} {name}", callback_data=f"cat:{c['id']}")
 
     kb.adjust(2)
     return kb.as_markup()
@@ -438,16 +490,25 @@ async def show_products(cb: CallbackQuery, state: FSMContext):
     lang = await get_lang(state)
     cat_id = int(cb.data.split(":")[1])
 
+    categories_response = await api("GET", "/api/categories", lang)
+    categories_response.raise_for_status()
+    category = next(
+        (c for c in categories_response.json() if int(c["id"]) == cat_id),
+        None,
+    )
+    fallback_emoji = category_emoji(category["name"]) if category else "🍽️"
+
     products = [
         p for p in (await load_products(lang)).values()
-        if p["category_id"] == cat_id
+        if int(p["category_id"]) == cat_id
     ]
 
     kb = InlineKeyboardBuilder()
 
     for p in products:
+        emoji = product_emoji(p["name"], fallback_emoji)
         kb.button(
-            text=f"{p['name']} — {money(p['price'], lang)}",
+            text=f"{emoji} {p['name']} — {money(p['price'], lang)}",
             callback_data=f"add:{p['id']}",
         )
 
@@ -497,8 +558,9 @@ async def cart_text(cart: dict[int, int], lang: str) -> tuple[str, int]:
             continue
 
         subtotal += p["price"] * qty
+        emoji = product_emoji(p["name"])
         lines.append(
-            f"▫️ {esc(p['name'])} × {qty} = {money(p['price'] * qty, lang)}"
+            f"{emoji} {esc(p['name'])} × {qty} = {money(p['price'] * qty, lang)}"
         )
 
     text = "\n".join(lines)
